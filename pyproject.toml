@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gitwhy-rag"
+version = "0.1.0"
+description = "Ask your git history why. Agentic RAG over commits, with receipts."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+llm = ["anthropic>=1.0"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+gitwhy = "gitwhy.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gitwhy"]
