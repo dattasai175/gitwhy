@@ -1,4 +1,4 @@
-"""The retrieval loop: guardrail -> retrieve -> grade -> rewrite -> answer.
+"""The retrieval loop: guardrail -> retrieve -> grade -> answer.
 
 Deterministic on purpose: every decision is recorded in the trace and works offline.
 """
@@ -6,7 +6,6 @@ Deterministic on purpose: every decision is recorded in the trace and works offl
 from __future__ import annotations
 
 import math
-from collections import Counter
 from dataclasses import dataclass, field
 
 from .index import CAMEL, COLUMNS, WORD, Index
@@ -19,7 +18,6 @@ then there these they this those to up us use used uses using was we were what w
 will with would you your file line function class def return import self none true false
 """.split())
 GOOD_COVERAGE = 0.6
-RRF_K = 60
 
 
 @dataclass
@@ -66,27 +64,6 @@ def grade(row_id: int, weights: dict, matches: dict) -> float:
     return sum(w for t, w in weights.items() if row_id in matches[t]) / total if total else 0.0
 
 
-def expand(rows: list, known: list[str], n_commits: int, limit: int = 4) -> list[str]:
-    """Pseudo-relevance feedback: borrow terms the best hits agree on."""
-    votes: Counter[str] = Counter()
-    for row in rows[:n_commits]:
-        votes.update(set(terms_of(f"{row['subject']} {row['files']} {row['diff'][:3000]}")))
-    skip = set(known)
-    agreed = [(c, len(t), t) for t, c in votes.items() if c >= 2 and len(t) > 3 and t not in skip]
-    return [t for *_, t in sorted(agreed, key=lambda x: (-x[0], -x[1], x[2]))[:limit]]
-
-
-def fuse(*rankings: list, weights: tuple[float, ...]) -> list:
-    """Weighted reciprocal rank fusion."""
-    score: Counter[int] = Counter()
-    rows = {}
-    for ranking, weight in zip(rankings, weights):
-        for rank, row in enumerate(ranking):
-            score[row["id"]] += weight / (RRF_K + rank + 1)
-            rows[row["id"]] = row
-    return [rows[i] for i, _ in score.most_common()]
-
-
 def best_quote(row, weights: dict) -> str:
     """The single line (message first, then diff) that best explains the match."""
     message = [s.strip() for s in row["body"].splitlines() if s.strip()]
@@ -103,8 +80,8 @@ def best_quote(row, weights: dict) -> str:
     return (message or code or [""])[0][:200]
 
 
-def retrieve(index: Index, question: str, limit: int = 5, columns: tuple[str, ...] = COLUMNS,
-             rewrite: bool = True) -> tuple[list, dict, dict, list[str], str]:
+def retrieve(index: Index, question: str, limit: int = 5,
+             columns: tuple[str, ...] = COLUMNS) -> tuple[list, dict, dict, list[str], str]:
     """Returns (rows, weights, matches, trace, confidence)."""
     trace: list[str] = []
     terms = terms_of(question)
@@ -116,25 +93,13 @@ def retrieve(index: Index, question: str, limit: int = 5, columns: tuple[str, ..
         trace.append("guardrail: question does not match this repository, stopping")
         return [], weights, matches, trace, "none"
 
-    rows = index.search(list(weights), limit=50, columns=columns)
-    top = max((grade(r["id"], weights, matches) for r in rows[:limit]), default=0.0)
-    trace.append(f"retrieve: {len(rows)} candidates, best coverage {top:.2f}")
-
-    if rewrite and top < GOOD_COVERAGE:
-        extra = expand(rows, terms, 5)
-        if extra:
-            second = index.search(list(weights) + extra, limit=50, columns=columns)
-            rows = fuse(rows, second, weights=(2.0, 1.0))
-            trace.append(f"grade: weak, rewrote query with {extra}")
-        else:
-            trace.append("grade: weak, nothing to expand with")
-    else:
-        trace.append("grade: good enough, no rewrite" if top >= GOOD_COVERAGE else "grade: rewrite off")
-
-    rows = rows[:limit]
+    candidates = index.search(list(weights), limit=50, columns=columns)
+    trace.append(f"retrieve: {len(candidates)} candidates")
+    rows = candidates[:limit]
     top = max((grade(r["id"], weights, matches) for r in rows), default=0.0)
     covered_all = len(weights) == len(terms)
     confidence = "good" if top >= GOOD_COVERAGE and covered_all else "weak"
+    trace.append(f"grade: best term coverage {top:.2f}")
     return rows, weights, matches, trace, confidence
 
 

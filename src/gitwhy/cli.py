@@ -62,10 +62,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "eval":
             from .evalkit import evaluate
             report = evaluate(index, args.sample)
-            print(f"{report['queries']} queries over {report['commits']} commits (messages hidden)\n")
-            print(f"{'system':<20}{'R@1':>7}{'R@5':>7}{'R@10':>7}{'MRR':>7}")
-            for name, m in report["systems"].items():
-                print(f"{name:<20}" + "".join(f"{v:>7.3f}" for v in m.values()))
+            print(f"{report['queries']} queries over {report['commits']} commits (messages hidden)")
+            for metric in ("recall@1", "recall@5", "recall@10", "mrr"):
+                print(f"  {metric:<10}{report[metric]:.3f}")
         else:
             result = ask(index, " ".join(args.question), args.k)
             if args.json:

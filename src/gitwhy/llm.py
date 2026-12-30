@@ -46,7 +46,7 @@ def synthesize(index: Index, result: Result, model: str | None = None) -> str:
     try:
         import anthropic
     except ImportError:
-        raise RuntimeError("LLM mode needs the extra: pip install 'gitwhy-rag[llm]'") from None
+        raise RuntimeError("LLM mode needs the extra: pip install anthropic") from None
 
     client = anthropic.Anthropic()
     response = client.beta.messages.create(

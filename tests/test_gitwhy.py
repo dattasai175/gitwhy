@@ -8,7 +8,7 @@ from gitwhy.agent import ask, terms_of
 from gitwhy.cli import main, parse_target
 from gitwhy.evalkit import evaluate
 from gitwhy.index import Index
-from gitwhy.llm import build_prompt, check_citations
+from gitwhy.llm import build_prompt, check_citations, synthesize
 from gitwhy.mcp import handle
 from gitwhy.render import render
 
@@ -117,7 +117,7 @@ def test_terminal_escapes_are_stripped(repo, index):
 
 def test_eval_runs(index):
     report = evaluate(index)
-    assert set(report["systems"]) == {"bm25", "bm25+rewrite loop"}
+    assert report["queries"] > 0 and 0 <= report["recall@1"] <= report["recall@10"] <= 1
 
 
 def test_mcp(index):
@@ -131,3 +131,32 @@ def test_mcp(index):
                          "params": {"name": "line_history", "arguments": {"path": "nope", "start": 1}}})
     assert bad["result"]["isError"]
     assert handle(index, {"id": 4, "method": "nope"})["error"]["code"] == -32601
+
+
+@pytest.mark.parametrize("stop_reason", ["end_turn", "refusal"])
+def test_synthesize_against_mock_api(index, monkeypatch, stop_reason):
+    """Real SDK, fake transport: checks the request we send and how we read the reply."""
+    anthropic = pytest.importorskip("anthropic")
+    import httpx2
+
+    result = ask(index, "timeout")
+    seen = {}
+
+    def reply(request):
+        seen.update(json.loads(request.content))
+        return httpx2.Response(200, json={
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-6",
+            "content": [{"type": "text", "text": f"Slow billing [{result.evidence[0].hash[:7]}]."}],
+            "stop_reason": stop_reason, "stop_sequence": None,
+            "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+    client = anthropic.Anthropic(api_key="test", http_client=anthropic.DefaultHttpxClient(
+        transport=httpx2.MockTransport(reply)))
+    monkeypatch.setattr(anthropic, "Anthropic", lambda: client)
+    if stop_reason == "refusal":
+        with pytest.raises(RuntimeError, match="declined"):
+            synthesize(index, result)
+    else:
+        assert synthesize(index, result).startswith("Slow billing [")
+    assert seen["model"] == "claude-opus-5-6"
+    assert seen["fallbacks"] == "default"
